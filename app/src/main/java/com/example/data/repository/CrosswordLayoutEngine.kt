@@ -330,21 +330,16 @@ object CrosswordLayoutEngine {
                 val dirs = cellDirections[Pair(r, c)] ?: emptySet()
                 if (dirs.contains(candidate.direction)) return false
             } else {
-                // Not an intersection cell, apply neighbor rules
-                // Perpendicular adjacent touches (without intersection) are forbidden.
-                // Parallel side-by-side touches are allowed.
+                // Kesişim olmayan bir harfin iki yanı (kelimeye dik yönde) BOŞ olmalı.
+                // Önceden paralel kelimelerin yan yana yapışmasına izin veriliyordu;
+                // bu da alt alta dizilen yatay kelimelerin sütunlarında (ve yan yana
+                // dikeylerin satırlarında) anlamsız harf dizileri oluşturuyordu.
                 if (candidate.direction == CrosswordDirection.HORIZONTAL) {
-                    val topDirs = cellDirections[Pair(r - 1, c)] ?: emptySet()
-                    if (topDirs.contains(CrosswordDirection.VERTICAL)) return false
-
-                    val bottomDirs = cellDirections[Pair(r + 1, c)] ?: emptySet()
-                    if (bottomDirs.contains(CrosswordDirection.VERTICAL)) return false
+                    if (gridMap.containsKey(Pair(r - 1, c))) return false
+                    if (gridMap.containsKey(Pair(r + 1, c))) return false
                 } else {
-                    val leftDirs = cellDirections[Pair(r, c - 1)] ?: emptySet()
-                    if (leftDirs.contains(CrosswordDirection.HORIZONTAL)) return false
-
-                    val rightDirs = cellDirections[Pair(r, c + 1)] ?: emptySet()
-                    if (rightDirs.contains(CrosswordDirection.HORIZONTAL)) return false
+                    if (gridMap.containsKey(Pair(r, c - 1))) return false
+                    if (gridMap.containsKey(Pair(r, c + 1))) return false
                 }
             }
         }
@@ -509,35 +504,16 @@ object CrosswordLayoutValidator {
                     val isIntersection = (cellToWords[c1]?.size ?: 0) > 1
                     if (!isIntersection) {
                         // For non-intersection cells, check orthogonal neighbors in the perpendicular direction
-                        if (w1.direction == CrosswordDirection.HORIZONTAL) {
-                            val top = Pair(c1.first - 1, c1.second)
-                            val topWords = cellToWords[top] ?: emptyList()
-                            for (tw in topWords) {
-                                if (tw.direction == CrosswordDirection.VERTICAL) {
-                                    addedErrorSet.add("Level $levelId: Forbidden perpendicular adjacency between '${w1.wordId}' and '${tw.wordId}' at (${c1.first}, ${c1.second}) without intersection.")
-                                }
-                            }
-                            val bottom = Pair(c1.first + 1, c1.second)
-                            val bottomWords = cellToWords[bottom] ?: emptyList()
-                            for (bw in bottomWords) {
-                                if (bw.direction == CrosswordDirection.VERTICAL) {
-                                    addedErrorSet.add("Level $levelId: Forbidden perpendicular adjacency between '${w1.wordId}' and '${bw.wordId}' at (${c1.first}, ${c1.second}) without intersection.")
-                                }
-                            }
+                        // Kesişim olmayan hücrenin dik komşularında hiçbir harf olmamalı
+                        // (paralel yapışma dahil): aksi hâlde anlamsız bir harf dizisi oluşur.
+                        val neighbors = if (w1.direction == CrosswordDirection.HORIZONTAL) {
+                            listOf(Pair(c1.first - 1, c1.second), Pair(c1.first + 1, c1.second))
                         } else {
-                            val left = Pair(c1.first, c1.second - 1)
-                            val leftWords = cellToWords[left] ?: emptyList()
-                            for (lw in leftWords) {
-                                if (lw.direction == CrosswordDirection.HORIZONTAL) {
-                                    addedErrorSet.add("Level $levelId: Forbidden perpendicular adjacency between '${w1.wordId}' and '${lw.wordId}' at (${c1.first}, ${c1.second}) without intersection.")
-                                }
-                            }
-                            val right = Pair(c1.first, c1.second + 1)
-                            val rightWords = cellToWords[right] ?: emptyList()
-                            for (rw in rightWords) {
-                                if (rw.direction == CrosswordDirection.HORIZONTAL) {
-                                    addedErrorSet.add("Level $levelId: Forbidden perpendicular adjacency between '${w1.wordId}' and '${rw.wordId}' at (${c1.first}, ${c1.second}) without intersection.")
-                                }
+                            listOf(Pair(c1.first, c1.second - 1), Pair(c1.first, c1.second + 1))
+                        }
+                        for (n in neighbors) {
+                            for (other in cellToWords[n] ?: emptyList()) {
+                                addedErrorSet.add("Level $levelId: '${w1.wordId}' ile '${other.wordId}' kesişmeden yan yana (${c1.first}, ${c1.second}); anlamsız harf dizisi oluşuyor.")
                             }
                         }
                     }

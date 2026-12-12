@@ -16,6 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.*
 import androidx.work.*
 import com.example.worker.ReminderWorker
+import com.example.widget.CaprazcaWidgetProvider
 import java.util.concurrent.TimeUnit
 
 class GameRepository(private val context: Context) {
@@ -341,6 +342,9 @@ class GameRepository(private val context: Context) {
 
         // 3. Reset tasks if needed
         resetTasksIfNeeded(today)
+
+        // Seri/canlar değişmiş olabilir: widget'ı güncelle
+        CaprazcaWidgetProvider.refresh(context)
     }
 
     // Check if tasks need a reset
@@ -532,6 +536,16 @@ class GameRepository(private val context: Context) {
         hintsUsed: Int,
         errorsCount: Int,
         isBoss: Boolean
+    ): PuzzleResult = completeLevelInTransaction(levelId, timeTakenSeconds, starsEarned, hintsUsed, errorsCount, isBoss)
+        .also { CaprazcaWidgetProvider.refresh(context) }
+
+    private suspend fun completeLevelInTransaction(
+        levelId: Int,
+        timeTakenSeconds: Int,
+        starsEarned: Int,
+        hintsUsed: Int,
+        errorsCount: Int,
+        isBoss: Boolean
     ): PuzzleResult = withContext(Dispatchers.IO) {
         db.withTransaction {
             // Fetch current progress
@@ -679,25 +693,32 @@ class GameRepository(private val context: Context) {
 
     // Check if entire worlds have been completed to unlock achievements
     private suspend fun checkWorldClears() {
-        val completedLevels = levelStateDao.getAllLevelStates().firstOrNull()?.filter { it.completed }?.map { it.levelId } ?: emptyList()
+        val completedLevels = levelStateDao.getAllLevelStatesSync().filter { it.completed }.map { it.levelId }
 
-        val world1Levels = (1..40).toList()
-        val world2Levels = (41..75).toList()
-        val world3Levels = (76..100).toList()
+        // Dünya aralıkları LevelsData'dan alınır (her dünya 20 düğüm). Önceden
+        // sabit 1..40 / 41..75 / 76..100 kullanılıyordu; bu yüzden "A1 Mezunu"
+        // ancak iki dünya bitince açılıyordu.
+        val levelsByWorld = LevelsData.getLevels().groupBy { it.worldId }
+        val world1Levels = levelsByWorld[1].orEmpty().map { it.id }
+        val world2Levels = levelsByWorld[2].orEmpty().map { it.id }
+        val world3Levels = levelsByWorld[3].orEmpty().map { it.id }
 
-        if (completedLevels.containsAll(world1Levels)) {
+        if (world1Levels.isNotEmpty() && completedLevels.containsAll(world1Levels)) {
             evaluateAchievement("world_1_clear", 15)
         }
-        if (completedLevels.containsAll(world2Levels)) {
+        if (world2Levels.isNotEmpty() && completedLevels.containsAll(world2Levels)) {
             evaluateAchievement("world_2_clear", 15)
         }
-        if (completedLevels.containsAll(world3Levels)) {
+        if (world3Levels.isNotEmpty() && completedLevels.containsAll(world3Levels)) {
             evaluateAchievement("world_3_clear", 15)
         }
     }
 
     // Complete a chest node and gain rewards using an atomic transaction
-    suspend fun claimChest(levelId: Int): ChestClaimResult = withContext(Dispatchers.IO) {
+    suspend fun claimChest(levelId: Int): ChestClaimResult =
+        claimChestInTransaction(levelId).also { CaprazcaWidgetProvider.refresh(context) }
+
+    private suspend fun claimChestInTransaction(levelId: Int): ChestClaimResult = withContext(Dispatchers.IO) {
         db.withTransaction {
             val progress = progressDao.getProgressDirect() ?: throw IllegalStateException("Progress not found")
             if (levelId > progress.highestUnlockedLevelId) {
@@ -841,12 +862,17 @@ class GameRepository(private val context: Context) {
         evaluateAchievement("learned_100", totalLearned)
     }
 
-    suspend fun updateWordReview(wordId: String, isCorrect: Boolean) = withContext(Dispatchers.IO) {
+    suspend fun updateWordReview(
+        wordId: String,
+        isCorrect: Boolean,
+        markLearnedOnCorrect: Boolean = false
+    ) = withContext(Dispatchers.IO) {
         val word = wordDao.getWordById(wordId) ?: return@withContext
         val newLevel = if (isCorrect) (word.reviewLevel + 1).coerceAtMost(5) else 1
         val newTimesCorrect = word.timesCorrect + if (isCorrect) 1 else 0
         val newTimesWrong = word.timesWrong + if (isCorrect) 0 else 1
-        val isLearned = word.isLearned || newTimesCorrect >= 2 || newLevel >= 3
+        // Sözlükteki "Çalış" kartında doğru cevap kelimeyi doğrudan öğrenilmiş sayar.
+        val isLearned = word.isLearned || (isCorrect && markLearnedOnCorrect) || newTimesCorrect >= 2 || newLevel >= 3
         wordDao.updateWord(word.copy(
             timesCorrect = newTimesCorrect,
             timesWrong = newTimesWrong,
@@ -962,10 +988,12 @@ class GameRepository(private val context: Context) {
     }
 
     // Task rewards claiming
+    // Transaction içinde: hızlı çift dokunuşta ödül iki kez verilemez.
     suspend fun claimTaskReward(taskId: String): Boolean = withContext(Dispatchers.IO) {
-        val task = taskDao.getTaskById(taskId) ?: return@withContext false
+      db.withTransaction claim@{
+        val task = taskDao.getTaskById(taskId) ?: return@claim false
         if (task.isCompleted && !task.isClaimed) {
-            val progress = progressDao.getProgressDirect() ?: return@withContext false
+            val progress = progressDao.getProgressDirect() ?: return@claim false
             var currentXp = progress.xp + task.rewardXp
             var currentLevel = progress.level
             var didLevelUp = false
@@ -986,6 +1014,7 @@ class GameRepository(private val context: Context) {
         } else {
             false
         }
+      }
     }
 
     // Daily Login Rewards claim (1 to 7 days)
@@ -1146,7 +1175,9 @@ class GameRepository(private val context: Context) {
     suspend fun checkDinoEvolution() = withContext(Dispatchers.IO) {
         val progress = progressDao.getProgressDirect() ?: return@withContext
 
-        val completedLevels = levelStateDao.getCompletedCountFlow().firstOrNull() ?: 0
+        // completeLevel işleminin (transaction) içinden de çağrıldığı için Flow yerine
+        // doğrudan sorgu: az önce tamamlanan bölüm de sayılsın.
+        val completedLevels = levelStateDao.getAllLevelStatesSync().count { it.completed }
         val milestone = DinoEvolutionPlan.achievedMilestone(completedLevels) ?: return@withContext
         if (progress.lastEvolutionSeen == milestone.seenKey || progress.lastEvolutionSeen == milestone.pendingKey) {
             return@withContext

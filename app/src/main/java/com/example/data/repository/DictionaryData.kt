@@ -727,6 +727,7 @@ object DictionaryData {
     }
 
     private fun simpleExampleSentence(id: String, tr: String): String {
+        ExampleSentences.englishFor(id)?.let { return it }
         return when (id) {
             "apple" -> "I eat an apple."
             "banana" -> "The banana is yellow."
@@ -747,6 +748,7 @@ object DictionaryData {
     }
 
     private fun simpleExampleTranslation(id: String, tr: String): String {
+        ExampleSentences.turkishFor(id)?.let { return it }
         return when (id) {
             "apple" -> "Bir elma yerim."
             "banana" -> "Muz sarıdır."

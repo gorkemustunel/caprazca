@@ -42,6 +42,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _gameEffects = MutableSharedFlow<GameEffect>(extraBufferCapacity = 10)
     val gameEffects = _gameEffects.asSharedFlow()
 
+    // Ana ekran widget'ından gelen yönlendirme ("play" / "dictionary"); tüketilince null olur.
+    private val _widgetTarget = MutableStateFlow<String?>(null)
+    val widgetTarget: StateFlow<String?> = _widgetTarget.asStateFlow()
+
+    fun openFromWidget(target: String?) {
+        if (target != null) _widgetTarget.value = target
+    }
+
+    fun consumeWidgetTarget() {
+        _widgetTarget.value = null
+    }
+
     // Settings
     val soundEnabled = settingsManager.soundEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -356,9 +368,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             
             // Emit completion event for Dino reaction
             _reactionEvent.emit(DinoReactionEvent.LevelCompleted(stars, result.xpEarned))
+            // Sesler üst üste binmesin diye sırayla çalınıyor: fanfar -> yıldız -> jeton
             _gameEffects.emit(GameEffect.Sound("level_complete"))
-            if (stars >= 2) _gameEffects.emit(GameEffect.Sound("star_earned"))
-            if (result.coinsEarned > 0) _gameEffects.emit(GameEffect.Sound("coin_earned"))
+            if (stars >= 2) {
+                delay(1100)
+                _gameEffects.emit(GameEffect.Sound("star_earned"))
+            }
+            if (result.coinsEarned > 0) {
+                delay(if (stars >= 2) 600 else 1100)
+                _gameEffects.emit(GameEffect.Sound("coin_earned"))
+            }
         }
     }
 
@@ -778,7 +797,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     // Claims daily task reward
     fun claimTaskReward(taskId: String) {
         viewModelScope.launch {
-            repository.claimTaskReward(taskId)
+            // Ses yalnızca ödül gerçekten verildiyse çalar (zaten alınmış göreve ses yok).
+            if (repository.claimTaskReward(taskId)) {
+                _gameEffects.emit(GameEffect.Sound("coin_earned"))
+                _gameEffects.emit(GameEffect.Vibration)
+            }
         }
     }
 
@@ -809,9 +832,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateWordReview(wordId: String, isCorrect: Boolean) {
+    /** Haritada en son görülen açık bölüm; Dino'nun yeni bölüme yürüme animasyonu için. */
+    var mapLastSeenLevelId: Int = -1
+
+    /** Oyun dışı ekranlar (sözlük, tekrar) için ses efekti çalar. */
+    fun playSound(key: String) {
+        viewModelScope.launch { _gameEffects.emit(GameEffect.Sound(key)) }
+    }
+
+    /** Pratik cevaplarında doğru/yanlış sesi. */
+    fun playAnswerSound(isCorrect: Boolean) = playSound(if (isCorrect) "word_complete" else "wrong_letter")
+
+    fun updateWordReview(wordId: String, isCorrect: Boolean, markLearnedOnCorrect: Boolean = false) {
         viewModelScope.launch {
-            repository.updateWordReview(wordId, isCorrect)
+            repository.updateWordReview(wordId, isCorrect, markLearnedOnCorrect)
         }
     }
 

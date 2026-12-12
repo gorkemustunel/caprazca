@@ -32,6 +32,18 @@ fun MainAppContainer(viewModel: GameViewModel) {
     // Current bottom tab state
     var currentTab by remember { mutableStateOf("Map") }
 
+    // Widget'tan açılış: "Sözlüğü aç" sözlük sekmesine, "Oyna" haritaya gider
+    // (harita sıradaki bölümün Oyna düğmesini zaten gösteriyor; can harcamadan
+    // bölümü kendiliğinden başlatmıyoruz).
+    val widgetTarget by viewModel.widgetTarget.collectAsState()
+    LaunchedEffect(widgetTarget) {
+        when (widgetTarget) {
+            com.example.widget.CaprazcaWidgetProvider.OPEN_DICTIONARY -> currentTab = "Dictionary"
+            com.example.widget.CaprazcaWidgetProvider.OPEN_PLAY -> currentTab = "Map"
+        }
+        if (widgetTarget != null) viewModel.consumeWidgetTarget()
+    }
+
     // Active playing level
     val activeLevel by viewModel.activeLevel.collectAsState()
 
@@ -45,6 +57,9 @@ fun MainAppContainer(viewModel: GameViewModel) {
         )
     } else {
         Scaffold(
+            // Status bar boşluğunu her sekmenin kendi üst barı yönetiyor;
+            // dış Scaffold'un ayrıca inset eklemesi üstte çift boşluk yaratıyordu.
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 Column(
                     modifier = Modifier
@@ -205,6 +220,9 @@ fun MainAppContainer(viewModel: GameViewModel) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    // Alt bar navigation bar boşluğunu zaten içeriyor; içteki Scaffold'ların
+                    // aynı boşluğu tekrar eklememesi için tüketiyoruz.
+                    .consumeWindowInsets(innerPadding)
             ) {
                 // Animated switch between tabs
                 AnimatedContent(

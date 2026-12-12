@@ -25,6 +25,8 @@ import android.Manifest
 import android.os.Build
 import androidx.core.content.ContextCompat
 import android.content.pm.PackageManager
+import android.content.Intent
+import com.example.widget.CaprazcaWidgetProvider
 
 class MainActivity : ComponentActivity() {
     private val viewModel: GameViewModel by viewModels()
@@ -43,6 +45,8 @@ class MainActivity : ComponentActivity() {
                 requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
+
+        viewModel.openFromWidget(intent?.getStringExtra(CaprazcaWidgetProvider.EXTRA_OPEN))
 
         enableEdgeToEdge()
         setContent {
@@ -78,5 +82,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.openFromWidget(intent.getStringExtra(CaprazcaWidgetProvider.EXTRA_OPEN))
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Uygulamadan çıkarken widget son ilerlemeyi göstersin.
+        CaprazcaWidgetProvider.refresh(this)
     }
 }

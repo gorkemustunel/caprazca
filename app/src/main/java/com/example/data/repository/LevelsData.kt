@@ -95,6 +95,9 @@ object LevelsData {
         }
 
         fun uniqueWordsForLevel(levelId: Int, title: String, theme: String, cefr: String, requestedWords: List<String>): List<String> {
+            PrecomputedLevelWords.wordsByLevel[levelId]
+                ?.takeIf { it.size == requestedWords.size }
+                ?.let { return it }
             val targetCount = requestedWords.size
             val candidates = candidatePool(levelId, title, theme, cefr, requestedWords)
 

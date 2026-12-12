@@ -13,6 +13,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.scale
+import androidx.compose.animation.core.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -50,16 +53,10 @@ fun ProfileScreen(viewModel: GameViewModel) {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text("Oyuncu Profili".cleanTurkishText(), fontWeight = FontWeight.ExtraBold, fontSize = 20.sp) }
-            )
-        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .background(MaterialTheme.colorScheme.background)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 100.dp)
@@ -68,6 +65,9 @@ fun ProfileScreen(viewModel: GameViewModel) {
             progress?.let { prog ->
                 ProfileInfoCard(
                     progress = prog,
+                    totalStars = totalStars,
+                    completedCount = completedCount,
+                    learnedCount = learnedCount,
                     onEditNameClick = {
                         tempName = prog.username
                         showEditNameDialog = true
@@ -111,15 +111,6 @@ fun ProfileScreen(viewModel: GameViewModel) {
                     }
                 )
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Player Statistics Grid
-            PlayerStatsBlock(
-                completedCount = completedCount,
-                learnedCount = learnedCount,
-                xp = progress?.xp ?: 0
-            )
 
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -247,137 +238,113 @@ fun DinoProgressBlock(
 ) {
     val currentStage = DinoStage.safeValueOf(progress.dinoStage)
     val nextMilestone = DinoEvolutionPlan.nextMilestone(completedCount)
-    val nextStage = if (nextMilestone != null) {
-        nextMilestone.stage ?: currentStage
-    } else {
-        null
-    }
+    val prevTarget = DinoEvolutionPlan.milestones.lastOrNull { it.completedLevels <= completedCount }?.completedLevels ?: 0
+    val stageRatio = if (nextMilestone == null) 1f
+        else ((completedCount - prevTarget).toFloat() / (nextMilestone.completedLevels - prevTarget)).coerceIn(0f, 1f)
+    val animRatio by animateFloatAsState(stageRatio, tween(900), label = "dinoRatio")
+    val levelsLeft = ((nextMilestone?.completedLevels ?: completedCount) - completedCount).coerceAtLeast(0)
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(24.dp),
+        elevation = CardDefaults.cardElevation(3.dp)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        // Dinozor sahnesi
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(190.dp)
+                .background(Brush.verticalGradient(listOf(Color(0xFFDDF7EE), Color(0xFFB8EBD8))))
+        ) {
+            // zemin tepesi
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(46.dp)
+                    .clip(RoundedCornerShape(topStart = 120.dp, topEnd = 120.dp))
+                    .background(DinoMint.copy(alpha = 0.45f))
+            )
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Dinozorum: ${progress.dinoNickname.cleanTurkishText()}".cleanTurkishText(),
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 15.sp,
-                    color = DinoMint
+                    currentStage.displayName.cleanTurkishText().uppercase(),
+                    fontSize = 11.sp, fontWeight = FontWeight.Black, color = DeepEmerald, letterSpacing = 1.5.sp,
+                    modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.75f)).padding(horizontal = 10.dp, vertical = 4.dp)
                 )
-
+                Spacer(Modifier.weight(1f))
                 IconButton(onClick = onEditDinoNameClick) {
-                    Icon(Icons.Filled.DriveFileRenameOutline, null, tint = DinoMint, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.DriveFileRenameOutline, "Adını değiştir", tint = DeepEmerald, modifier = Modifier.size(20.dp))
+                }
+            }
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)) {
+                DinoAnimatedCharacter(size = 130.dp, stage = currentStage, completedLevels = completedCount, mood = "Calm")
+            }
+        }
+
+        Column(Modifier.padding(18.dp)) {
+            Text(progress.dinoNickname.cleanTurkishText(), fontSize = 22.sp, fontWeight = FontWeight.Black)
+            Text(currentStage.description.cleanTurkishText(), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+
+            Spacer(Modifier.height(14.dp))
+
+            // Aşama yolu
+            val stages = DinoStage.entries
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                stages.forEachIndexed { i, st ->
+                    val reached = st.ordinal <= currentStage.ordinal
+                    val isCurrent = st == currentStage
+                    Box(
+                        Modifier.size(if (isCurrent) 34.dp else 26.dp).clip(CircleShape)
+                            .background(if (reached) DinoMint else MaterialTheme.colorScheme.surfaceVariant)
+                            .border(if (isCurrent) 3.dp else 0.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            when (st) {
+                                DinoStage.EGG -> "🥚"; DinoStage.TINY_BABY -> "🐣"; DinoStage.GROWING_BABY -> "🦖"
+                                DinoStage.EXPLORER -> "🎒"; DinoStage.SCHOLAR -> "📚"; DinoStage.MASTER -> "👑"
+                            },
+                            fontSize = if (isCurrent) 16.sp else 12.sp,
+                            modifier = Modifier.then(if (reached) Modifier else Modifier.scale(0.9f))
+                        )
+                    }
+                    if (i < stages.lastIndex) {
+                        Box(
+                            Modifier.weight(1f).height(4.dp).padding(horizontal = 2.dp).clip(CircleShape)
+                                .background(if (st.ordinal < currentStage.ordinal) DinoMint else MaterialTheme.colorScheme.surfaceVariant)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(120.dp)
-                        .background(DinoMint.copy(alpha = 0.05f), CircleShape),
-                    contentAlignment = Alignment.Center
+            if (nextMilestone != null) {
+                Spacer(Modifier.height(16.dp))
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(DinoMint.copy(alpha = 0.10f)).padding(14.dp)
                 ) {
-                    DinoCharacter(size = 90.dp, stage = currentStage, completedLevels = completedCount)
-                }
-
-                Spacer(modifier = Modifier.width(16.dp))
-
-                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🎁", fontSize = 20.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(nextMilestone.title.cleanTurkishText(), fontSize = 14.sp, fontWeight = FontWeight.Black, color = DeepEmerald)
+                            Text(nextMilestone.description.cleanTurkishText(), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Color.White)) {
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(animRatio).clip(CircleShape)
+                            .background(Brush.horizontalGradient(listOf(DinoMint, EmeraldGreen))))
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = currentStage.displayName.cleanTurkishText(),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp
-                    )
-                    Text(
-                        text = currentStage.description.cleanTurkishText(),
-                        fontSize = 11.sp,
-                        color = Color.Gray
-                    )
-                }
-            }
-
-            if (nextStage != null) {
-                Spacer(modifier = Modifier.height(16.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text(
-                    text = "Sıradaki değişim: ${(nextMilestone?.title ?: nextStage.displayName).cleanTurkishText()}".cleanTurkishText(),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-
-                // Requirement Checks
-                val reqXp = when(nextStage) {
-                    DinoStage.TINY_BABY -> 0
-                    DinoStage.GROWING_BABY -> 0
-                    DinoStage.EXPLORER -> 0
-                    DinoStage.SCHOLAR -> 300
-                    else -> 1000
-                }
-                val reqLvl = when(nextStage) {
-                    DinoStage.TINY_BABY -> 1
-                    DinoStage.GROWING_BABY -> 4
-                    DinoStage.EXPLORER -> 10
-                    DinoStage.SCHOLAR -> 20
-                    else -> 35
-                }
-                val reqStars = when(nextStage) {
-                    DinoStage.SCHOLAR -> 30
-                    else -> 0
-                }
-                val targetLevelCount = nextMilestone?.completedLevels ?: reqLvl
-                val levelsLeft = (targetLevelCount - completedCount).coerceAtLeast(0)
-                val xpLeft = 0
-                val starsLeft = 0
-                val nextHint = when {
-                    levelsLeft == 1 && xpLeft == 0 && starsLeft == 0 -> "1 bölüm sonra büyüyecek!".cleanTurkishText()
-                    levelsLeft > 1 && xpLeft == 0 && starsLeft == 0 -> "$levelsLeft bölüm sonra büyüyecek.".cleanTurkishText()
-                    levelsLeft == 0 && xpLeft > 0 -> "$xpLeft XP daha kazanması gerekiyor.".cleanTurkishText()
-                    levelsLeft == 0 && starsLeft > 0 -> "$starsLeft yıldız daha gerekiyor.".cleanTurkishText()
-                    else -> "Büyümeye yaklaşıyor.".cleanTurkishText()
-                }
-                Surface(
-                    color = DinoMint.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, DinoMint.copy(alpha = 0.2f)),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                ) {
-                    Text(
-                        text = nextHint,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DinoMint
+                        if (levelsLeft == 1) "Sadece 1 bölüm kaldı!" else "$levelsLeft bölüm sonra",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DeepEmerald
                     )
                 }
-
-                // Dino gelişimi artık her birkaç bölümde bir görünür değişim verir.
-                EvolutionRequirementRow("Bölüm", completedCount, targetLevelCount)
-                if (false && reqStars > 0) {
-                    EvolutionRequirementRow("Yıldız", totalStars, reqStars)
-                }
-
-                // Developmental text
-                val devText = (nextMilestone?.description ?: "Usta formundan sonra her 5 bölümde yeni kuyruk parıltısı eklenir.").cleanTurkishText()
-                Text(
-                    text = "• $devText".cleanTurkishText(),
-                    fontSize = 11.sp,
-                    color = DinoMint,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+            } else {
+                Spacer(Modifier.height(12.dp))
+                Text("👑 En yüksek forma ulaştı!", fontWeight = FontWeight.Black, color = GoldenAmber)
             }
         }
     }
@@ -404,111 +371,93 @@ fun EvolutionRequirementRow(label: String, current: Int, target: Int) {
 @Composable
 fun ProfileInfoCard(
     progress: UserProgressEntity,
+    totalStars: Int = 0,
+    completedCount: Int = 0,
+    learnedCount: Int = 0,
     onEditNameClick: () -> Unit
 ) {
-    Card(
-        modifier = Modifier
+    val nextLevelXp = progress.level * 200
+    val ratio = (progress.xp.toFloat() / nextLevelXp).coerceIn(0f, 1f)
+    val animRatio by animateFloatAsState(ratio, tween(900), label = "xp")
+
+    Column(
+        Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+            .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+            .background(Brush.verticalGradient(listOf(EmeraldGreen, DeepEmerald)))
+            .statusBarTop()
+            .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 20.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(contentAlignment = Alignment.BottomEnd) {
-                // Profile Avatar Container
                 Box(
-                    modifier = Modifier
-                        .size(80.dp)
-                        .background(DinoMint.copy(alpha = 0.15f), CircleShape)
-                        .border(3.dp, DinoMint, CircleShape),
+                    Modifier.size(84.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))
+                        .border(3.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     DinoHeadAvatar(
-                        size = 56.dp,
+                        size = 72.dp,
                         stage = DinoStage.safeValueOf(progress.dinoStage),
-                        completedLevels = (progress.highestUnlockedLevelId - 1).coerceAtLeast(0)
+                        completedLevels = completedCount
                     )
                 }
-                // Edit Button Overlay
                 Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .background(DinoMint, CircleShape)
-                        .clickable { onEditNameClick() }
+                    Modifier.size(28.dp).clip(CircleShape).background(GoldenAmber)
                         .border(2.dp, Color.White, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = "Düzenle".cleanTurkishText(),
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Text("${progress.level}", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
                 }
             }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = progress.username.cleanTurkishText(),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        progress.username.cleanTurkishText(), fontSize = 21.sp, fontWeight = FontWeight.Black, color = Color.White,
+                        maxLines = 1, modifier = Modifier.weight(1f, fill = false)
+                    )
+                    IconButton(onClick = onEditNameClick, modifier = Modifier.size(30.dp)) {
+                        Icon(Icons.Filled.Edit, "Düzenle".cleanTurkishText(), tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(16.dp))
+                    }
+                }
                 Text(
-                    text = "Seviye ${progress.level} Çaprazcı".cleanTurkishText(),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = EmeraldGreen
+                    "Seviye ${progress.level} Çaprazcı".cleanTurkishText(), fontSize = 12.sp, fontWeight = FontWeight.Black, color = DeepEmerald,
+                    modifier = Modifier.clip(CircleShape).background(Color.White).padding(horizontal = 10.dp, vertical = 3.dp)
                 )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // XP Progress slider
-            val currentLevel = progress.level
-            val nextLevelXp = currentLevel * 200
-            val currentXp = progress.xp
-            val progressRatio = (currentXp.toFloat() / nextLevelXp.toFloat()).coerceIn(0f, 1f)
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "Deneyim Puanı (XP)".cleanTurkishText(),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    )
-                    Text(
-                        text = "$currentXp / $nextLevelXp XP",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                Spacer(Modifier.height(10.dp))
+                Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxHeight().fillMaxWidth(animRatio).clip(CircleShape)
+                        .background(Brush.horizontalGradient(listOf(GoldenAmber, Color(0xFFFFE08A)))))
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressRatio)
-                            .fillMaxHeight()
-                            .background(EmeraldGreen, CircleShape)
-                    )
-                }
+                Spacer(Modifier.height(4.dp))
+                Text("${progress.xp} / $nextLevelXp XP", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f))
             }
         }
+
+        Spacer(Modifier.height(18.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeroStat("🔥", "${progress.streak}", "Gün seri", Modifier.weight(1f))
+            HeroStat("🪙", "${progress.coins}", "Jeton", Modifier.weight(1f))
+            HeroStat("⭐", "$totalStars", "Yıldız", Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            HeroStat("🧩", "$completedCount", "Bölüm", Modifier.weight(1f))
+            HeroStat("📖", "$learnedCount", "Kelime", Modifier.weight(1f))
+            HeroStat("❤️", "${progress.hearts}", "Can", Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun HeroStat(emoji: String, value: String, label: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.15f)).padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(emoji, fontSize = 18.sp)
+        Text(value, fontSize = 17.sp, fontWeight = FontWeight.Black, color = Color.White)
+        Text(label, fontSize = 10.sp, color = Color.White.copy(alpha = 0.8f))
     }
 }
 

@@ -28,10 +28,17 @@ class SoundManager(context: Context) {
         sounds["coin_earned"] = soundPool.load(context, R.raw.coin_earned, 1)
     }
 
+    // Aynı (veya aynı gruptaki) ses tekrar çalınınca öncekini kesip üst üste binmeyi önler.
+    private val activeStreams = mutableMapOf<String, Int>()
+    private val answerGroup = setOf("word_complete", "wrong_letter")
+
     fun playSound(soundKey: String) {
         val soundId = sounds[soundKey]
         if (soundId != null && soundId != 0) {
-            soundPool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f)
+            val toStop = if (soundKey in answerGroup) answerGroup else setOf(soundKey)
+            toStop.forEach { key -> activeStreams.remove(key)?.let { soundPool.stop(it) } }
+            val streamId = soundPool.play(soundId, 1.0f, 1.0f, 0, 0, 1.0f)
+            if (streamId != 0) activeStreams[soundKey] = streamId
         }
     }
 

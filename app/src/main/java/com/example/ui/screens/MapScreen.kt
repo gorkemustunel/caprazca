@@ -1,4 +1,4 @@
-﻿package com.example.ui.screens
+package com.example.ui.screens
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -26,11 +27,15 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -42,6 +47,7 @@ import com.example.data.repository.LevelsData
 import com.example.ui.theme.*
 import com.example.viewmodel.*
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.sin
 
 // Theme Colors
@@ -55,6 +61,8 @@ val WorldCardBg = Color(0xFFE8F5E9)
 val WorldCardBorder = Color(0xFF81C784)
 val TextDark = Color(0xFF2C3E50)
 val GrassGreen = Color(0xFF689F38)
+val BossPurple = Color(0xFF8E44AD)
+val StreakOrange = Color(0xFFFF7A1A)
 
 data class StoneData(
     val progress: Float,
@@ -66,6 +74,78 @@ data class StoneData(
     val color: Color
 )
 
+/** Her dünyanın renkleri, ikonları ve metinleri. */
+data class WorldTheme(
+    val id: Int,
+    val name: String,
+    val subtitle: String,
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgBottom: Color,
+    val hill: Color,
+    val accent: Color,
+    val cardBg: Color,
+    val cardBorder: Color,
+    val icon: ImageVector,
+    val decorIcons: List<ImageVector>
+)
+
+object WorldThemes {
+    val all: List<WorldTheme> = listOf(
+        WorldTheme(
+            1, "Yeşil Vadi", "Minik Dino'nun ilk macerası",
+            Color(0xFFD8F1E7), Color(0xFFEAF7EF), Color(0xFFDCEFE5),
+            Color(0xFF7DBA84), Color(0xFF2EBD8A), Color(0xFFE8F5E9), Color(0xFF81C784),
+            Icons.Filled.Park,
+            listOf(Icons.Filled.Park, Icons.Filled.Forest, Icons.Filled.Grass, Icons.Filled.Terrain)
+        ),
+        WorldTheme(
+            2, "Kristal Mağara", "Parlayan taşların arasında",
+            Color(0xFFE6E0F5), Color(0xFFF1EDFA), Color(0xFFE2DAF2),
+            Color(0xFF8E7CC3), Color(0xFF7E57C2), Color(0xFFF1ECFA), Color(0xFFB39DDB),
+            Icons.Filled.Diamond,
+            listOf(Icons.Filled.Diamond, Icons.Filled.AutoAwesome, Icons.Filled.Terrain, Icons.Filled.Diamond)
+        ),
+        WorldTheme(
+            3, "Lav Dağı", "Sıcak taşlara dikkat!",
+            Color(0xFFFBE3D6), Color(0xFFFDF0E8), Color(0xFFF8DCCB),
+            Color(0xFFE07A4F), Color(0xFFE8663D), Color(0xFFFFF1E8), Color(0xFFFFAB91),
+            Icons.Filled.LocalFireDepartment,
+            listOf(Icons.Filled.LocalFireDepartment, Icons.Filled.Terrain, Icons.Filled.Whatshot, Icons.Filled.Terrain)
+        ),
+        WorldTheme(
+            4, "Gökyüzü Adaları", "Bulutların üstünde",
+            Color(0xFFDDEFFC), Color(0xFFEEF7FE), Color(0xFFD6EAFA),
+            Color(0xFF7FB3E0), Color(0xFF3B8FD9), Color(0xFFEAF4FD), Color(0xFF90CAF9),
+            Icons.Filled.Cloud,
+            listOf(Icons.Filled.Cloud, Icons.Filled.Air, Icons.Filled.Cloud, Icons.Filled.WbSunny)
+        ),
+        WorldTheme(
+            5, "Kayıp Şehir", "Antik sırlar seni bekliyor",
+            Color(0xFFF3EBD9), Color(0xFFFAF5EA), Color(0xFFEFE4CC),
+            Color(0xFFC2A46B), Color(0xFFB8892E), Color(0xFFFBF5E8), Color(0xFFD7C08A),
+            Icons.Filled.AccountBalance,
+            listOf(Icons.Filled.AccountBalance, Icons.Filled.Museum, Icons.Filled.HistoryEdu, Icons.Filled.AccountBalance)
+        )
+    )
+
+    fun forWorld(worldId: Int): WorldTheme = all.getOrNull(worldId - 1) ?: all.last()
+}
+
+data class WorldStats(val completed: Int, val total: Int, val stars: Int, val maxStars: Int)
+
+/** Düğümün yatay kayması (dp). Patika, düğüm ve Dino aynı formülü kullanır. */
+fun nodeCurve(levelId: Int): Float = sin(levelId.toFloat() * 0.7f) * 70f
+
+/** Dino'nun düğümün yanında durduğu yatay konum (dp). */
+fun dinoOffsetX(levelId: Int): Float {
+    val curve = nodeCurve(levelId)
+    return if (curve > 0) curve - 92f else curve + 92f
+}
+
+/** İki ardışık düğüm arasındaki yaklaşık dikey mesafe (dp) — Dino yürüyüşü için. */
+private const val DINO_WALK_DISTANCE = 215f
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MapScreen(
@@ -76,6 +156,7 @@ fun MapScreen(
     val levelStates by viewModel.levelStates.collectAsState()
     val totalStars by viewModel.totalStars.collectAsState()
     val completedCount by viewModel.completedCount.collectAsState()
+    val tasks by viewModel.tasks.collectAsState()
 
     val levels = remember { LevelsData.getLevels() }
     val listState = rememberLazyListState()
@@ -88,6 +169,35 @@ fun MapScreen(
 
     val startLevelResult by viewModel.startLevelResult.collectAsState()
 
+    val currentLevelId = progress?.highestUnlockedLevelId ?: 1
+    val currentIndex = levels.indexOfFirst { it.id == currentLevelId }
+    val currentLevel = levels.getOrNull(currentIndex)
+
+    val stateById = remember(levelStates) { levelStates.associateBy { it.levelId } }
+    val worldStats = remember(stateById, levels) {
+        levels.groupBy { it.worldId }.mapValues { (_, worldLevels) ->
+            val playable = worldLevels.filter { !it.isChest }
+            WorldStats(
+                completed = worldLevels.count { stateById[it.id]?.completed == true },
+                total = worldLevels.size,
+                stars = playable.sumOf { stateById[it.id]?.stars ?: 0 },
+                maxStars = playable.size * 3
+            )
+        }
+    }
+
+    // Günlük hedef: "2 bulmaca tamamla" görevi
+    val dailyGoalTask = tasks.firstOrNull { it.id == "daily_1" }
+
+    // Dino yürüyüşü: en yüksek açık bölüm arttıysa, Dino önceki bölümden yeni bölüme yürür.
+    var walkFromLevelId by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(currentLevelId, progress != null) {
+        if (progress == null) return@LaunchedEffect
+        val last = viewModel.mapLastSeenLevelId
+        if (last in 1 until currentLevelId) walkFromLevelId = last
+        viewModel.mapLastSeenLevelId = currentLevelId
+    }
+
     LaunchedEffect(startLevelResult) {
         if (startLevelResult == LevelStartResult.Started) {
             selectedLevelForDialog = null
@@ -99,119 +209,214 @@ fun MapScreen(
         }
     }
 
-    LaunchedEffect(progress) {
-        val currentLevelId = progress?.highestUnlockedLevelId ?: 1
-        val index = levels.indexOfFirst { it.id == currentLevelId }
-        if (index >= 0) {
-            listState.animateScrollToItem((index - 1).coerceAtLeast(0))
+    // Sadece açık bölüm değişince kaydır (jeton/XP değişiminde harita zıplamasın)
+    LaunchedEffect(currentLevelId) {
+        if (currentIndex >= 0) {
+            listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    // Ekranda görünen dünyaya göre arka plan
+    val visibleWorldId by remember {
+        derivedStateOf { levels.getOrNull(listState.firstVisibleItemIndex + 1)?.worldId ?: 1 }
+    }
+    val visibleTheme = WorldThemes.forWorld(visibleWorldId)
+    val bgTop by animateColorAsState(visibleTheme.bgTop, tween(700), label = "bgTop")
+    val bgMid by animateColorAsState(visibleTheme.bgMid, tween(700), label = "bgMid")
+    val bgBottom by animateColorAsState(visibleTheme.bgBottom, tween(700), label = "bgBottom")
+    val dayPhase = rememberDayPhase()
+    val itemPx = with(LocalDensity.current) { DINO_WALK_DISTANCE.dp.toPx() }
+
+    fun openLevel(level: PuzzleLevel) {
+        if (level.isChest) {
+            viewModel.claimChestReward(level.id) { claimedChestRewards = it }
+        } else {
+            selectedLevelForDialog = level
         }
     }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopPlayerBar(progress, totalStars, completedCount, onBuyHeartClick = { viewModel.buyHeart() })
+            TopPlayerBar(
+                progress = progress,
+                totalStars = totalStars,
+                completedLevels = completedCount,
+                dailyGoalDone = dailyGoalTask?.currentValue,
+                dailyGoalTarget = dailyGoalTask?.targetValue,
+                onBuyHeartClick = { viewModel.buyHeart() }
+            )
         }
     ) { innerPadding ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color(0xFFD8F1E7),
-                            Color(0xFFEAF7EF),
-                            Color(0xFFDCEFE5)
-                        )
-                    )
-                )
+                .background(Brush.verticalGradient(colors = listOf(bgTop, bgMid, bgBottom)))
         ) {
-            // Background Layer
-            PrehistoricBackground(listState)
+            // Arka plan katmanları: paralaks manzara -> gün ışığı tonu -> ortam animasyonları
+            ParallaxLandscape(
+                scrollPx = { listState.firstVisibleItemIndex * itemPx + listState.firstVisibleItemScrollOffset },
+                theme = visibleTheme
+            )
+            DayTintOverlay(dayPhase)
+            AmbientLayer(visibleTheme, dayPhase)
 
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("map_lazy_column"),
-                contentPadding = PaddingValues(top = 20.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 140.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 items(levels.size) { index ->
                     val level = levels[index]
-                    val levelState = levelStates.find { it.levelId == level.id }
-                    val currentLevelId = progress?.highestUnlockedLevelId ?: 1
+                    val theme = WorldThemes.forWorld(level.worldId)
+                    val levelState = stateById[level.id]
 
                     val isUnlocked = level.id <= currentLevelId
                     val isCurrent = level.id == currentLevelId
                     val isCompleted = levelState?.completed == true
                     val stars = levelState?.stars ?: 0
 
-                    // World Banners
-                    if (level.id == 1) WorldHeaderCard("Dünya 1: Yeşil Vadi")
-                    else if (level.id == 41) WorldHeaderCard("Dünya 2: Kristal Mağara")
-                    else if (level.id == 76) WorldHeaderCard("Dünya 3: Lav Dağı")
+                    val isWorldStart = index == 0 || levels[index - 1].worldId != level.worldId
+                    val worldLocked = level.id > currentLevelId
+                    val previousLevel = levels.getOrNull(index - 1)
 
-                    // Level Node Row with Dino
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        // Place Dino next to current level
-                        if (isCurrent) {
-                            val curveFactor = sin(level.id.toFloat() * 0.7f) * 70f
-                            DinoMascot(
-                                stage = DinoStage.safeValueOf(progress?.dinoStage ?: "EGG"),
-                                completedLevels = completedCount,
-                                isFacingLeft = curveFactor < 0,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .offset(
-                                        x = (if (curveFactor > 0) curveFactor - 92 else curveFactor + 92).dp,
-                                        y = 12.dp
-                                    )
-                                    .zIndex(2f)
-                            )
-                        }
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        // Yol kenarı sahne objeleri (ağaç, kristal, sütun...)
+                        SceneryProps(levelId = level.id, theme = theme, modifier = Modifier.matchParentSize())
 
-                        // Rare Egg Decoration
-                        if (level.id % 20 == 12) {
-                            DinoEggDecoration(
-                                modifier = Modifier
-                                    .align(if (level.id % 2 != 0) Alignment.CenterEnd else Alignment.CenterStart)
-                                    .padding(horizontal = 70.dp)
-                            )
-                        }
-
-                        LevelNode(
-                            level = level,
-                            isUnlocked = isUnlocked,
-                            isCurrent = isCurrent,
-                            isCompleted = isCompleted,
-                            stars = stars,
-                            onClick = {
-                                if (isUnlocked) {
-                                    if (level.isChest) {
-                                        viewModel.claimChestReward(level.id) { claimedChestRewards = it }
-                                    } else {
-                                        selectedLevelForDialog = level
-                                    }
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            // Dünya başlığı ve dünyalar arası kapı
+                            if (isWorldStart) {
+                                if (index > 0) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    WorldGateArt(theme = theme, locked = worldLocked)
                                 }
+                                WorldHeaderCard(
+                                    theme = theme,
+                                    stats = worldStats[level.worldId] ?: WorldStats(0, 0, 0, 0),
+                                    lockedHint = if (worldLocked && previousLevel != null) {
+                                        "Kilidi açmak için ${previousLevel.levelNumber}. bölümü bitir: ${previousLevel.title}"
+                                    } else null
+                                )
                             }
-                        )
-                    }
 
-                    // Stone Path between levels
-                    if (index < levels.size - 1) {
-                        StonePath(
-                            levelId = level.id,
-                            isPassed = level.id < currentLevelId,
-                            isCurrentPath = level.id == currentLevelId - 1 || level.id == currentLevelId
-                        )
+                            // Level Node Row with Dino
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isCurrent) {
+                                    val fromLevel = walkFromLevelId
+                                    val isWalkIn = fromLevel != null && fromLevel == level.id - 1
+                                    val walkX = remember(level.id) {
+                                        Animatable(if (isWalkIn) dinoOffsetX(level.id - 1) else dinoOffsetX(level.id))
+                                    }
+                                    val walkY = remember(level.id) {
+                                        Animatable(if (isWalkIn) -DINO_WALK_DISTANCE else 0f)
+                                    }
+                                    LaunchedEffect(level.id, fromLevel) {
+                                        if (isWalkIn) {
+                                            walkX.snapTo(dinoOffsetX(level.id - 1))
+                                            walkY.snapTo(-DINO_WALK_DISTANCE)
+                                            launch {
+                                                walkX.animateTo(dinoOffsetX(level.id), tween(1300, easing = FastOutSlowInEasing))
+                                            }
+                                            walkY.animateTo(0f, tween(1300, easing = FastOutSlowInEasing))
+                                            walkFromLevelId = null
+                                        } else {
+                                            walkX.snapTo(dinoOffsetX(level.id))
+                                            walkY.snapTo(0f)
+                                        }
+                                    }
+                                    // Yürürken küçük zıplamalar
+                                    val hop = if (walkY.value != 0f) -abs(sin(walkY.value / 18f)) * 10f else 0f
+                                    DinoMascot(
+                                        stage = DinoStage.safeValueOf(progress?.dinoStage ?: "EGG"),
+                                        completedLevels = completedCount,
+                                        isFacingLeft = nodeCurve(level.id) < 0,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .offset(x = walkX.value.dp, y = (12f + walkY.value + hop).dp)
+                                            .zIndex(2f)
+                                    )
+                                }
+
+                                // Rare Egg Decoration
+                                if (level.id % 20 == 12) {
+                                    DinoEggDecoration(
+                                        modifier = Modifier
+                                            .align(if (level.id % 2 != 0) Alignment.CenterEnd else Alignment.CenterStart)
+                                            .padding(horizontal = 70.dp)
+                                    )
+                                }
+
+                                LevelNode(
+                                    level = level,
+                                    isUnlocked = isUnlocked,
+                                    isCurrent = isCurrent,
+                                    isCompleted = isCompleted,
+                                    stars = stars,
+                                    theme = theme,
+                                    onClick = { if (isUnlocked) openLevel(level) }
+                                )
+                            }
+
+                            // Path between levels
+                            if (index < levels.size - 1) {
+                                LevelPath(
+                                    levelId = level.id,
+                                    isPassed = level.id < currentLevelId,
+                                    isCurrentPath = level.id == currentLevelId - 1,
+                                    accent = theme.accent
+                                )
+                            }
+                        }
                     }
+                }
+            }
+
+            // Sabit "Oyna" düğmesi: sıradaki bölüme tek dokunuşla git
+            val showPlayButton = currentLevel != null &&
+                !(stateById[currentLevel.id]?.completed == true && currentIndex == levels.lastIndex)
+            if (showPlayButton && currentLevel != null) {
+                val playTheme = WorldThemes.forWorld(currentLevel.worldId)
+                Button(
+                    onClick = {
+                        scope.launch { listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0)) }
+                        openLevel(currentLevel)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 32.dp, end = 32.dp, bottom = 16.dp)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .shadow(8.dp, RoundedCornerShape(26.dp))
+                        .testTag("map_play_button"),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = playTheme.accent)
+                ) {
+                    Icon(
+                        imageVector = if (currentLevel.isChest) Icons.Filled.Redeem else Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (currentLevel.isChest) "Sandığı Aç" else "Bölüm ${currentLevel.levelNumber}: ${currentLevel.title}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -293,12 +498,12 @@ fun MapScreen(
 }
 
 @Composable
-fun PrehistoricBackground(listState: LazyListState) {
+fun PrehistoricBackground(listState: LazyListState, theme: WorldTheme = WorldThemes.forWorld(1)) {
     val scrollOffset = listState.firstVisibleItemIndex * 200 + listState.firstVisibleItemScrollOffset
+    val hillColor by animateColorAsState(theme.hill, tween(700), label = "hill")
 
     Box(modifier = Modifier.fillMaxSize()) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val hillColor = Color(0xFF7DBA84).copy(alpha = 0.13f)
             val farHill = Path().apply {
                 moveTo(0f, size.height * 0.18f)
                 cubicTo(size.width * 0.25f, size.height * 0.08f, size.width * 0.45f, size.height * 0.28f, size.width * 0.72f, size.height * 0.15f)
@@ -307,13 +512,15 @@ fun PrehistoricBackground(listState: LazyListState) {
                 lineTo(0f, 0f)
                 close()
             }
-            drawPath(farHill, hillColor)
+            drawPath(farHill, hillColor.copy(alpha = 0.13f))
 
+            val width = size.width.toInt().coerceAtLeast(1)
+            val height = size.height.toInt().coerceAtLeast(1)
             repeat(18) { i ->
-                val x = ((i * 73) % size.width.toInt()).toFloat()
-                val y = ((i * 211 + scrollOffset / 3) % size.height.toInt()).toFloat()
+                val x = ((i * 73) % width).toFloat()
+                val y = ((i * 211 + scrollOffset / 3) % height).toFloat()
                 drawOval(
-                    color = GrassGreen.copy(alpha = 0.08f),
+                    color = hillColor.copy(alpha = 0.10f),
                     topLeft = Offset(x, y),
                     size = Size(24.dp.toPx(), 10.dp.toPx())
                 )
@@ -327,18 +534,13 @@ fun PrehistoricBackground(listState: LazyListState) {
             Box(
                 modifier = Modifier
                     .offset(x = if (isLeft) (-10).dp else 300.dp, y = yPos)
-                    .alpha(0.04f)
+                    .alpha(0.06f)
             ) {
                 Icon(
-                    imageVector = when (i % 4) {
-                        0 -> Icons.Filled.Park
-                        1 -> Icons.Filled.HistoryEdu
-                        2 -> Icons.Filled.AutoAwesome
-                        else -> Icons.Filled.Terrain
-                    },
+                    imageVector = theme.decorIcons[i % theme.decorIcons.size],
                     contentDescription = null,
                     modifier = Modifier.size(120.dp),
-                    tint = TextDark
+                    tint = theme.accent
                 )
             }
         }
@@ -346,106 +548,442 @@ fun PrehistoricBackground(listState: LazyListState) {
 }
 
 @Composable
-fun WorldHeaderCard(title: String) {
+fun WorldHeaderCard(theme: WorldTheme, stats: WorldStats, lockedHint: String? = null) {
     Card(
         modifier = Modifier
-            .padding(horizontal = 24.dp, vertical = 16.dp)
+            .padding(horizontal = 24.dp, vertical = 12.dp)
             .fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = WorldCardBg),
-        border = BorderStroke(1.5.dp, WorldCardBorder)
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = theme.cardBg),
+        border = BorderStroke(1.5.dp, theme.cardBorder)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .background(DinoMint.copy(alpha = 0.15f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Pets, null, tint = DinoMint, modifier = Modifier.size(20.dp))
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .background(theme.accent.copy(alpha = 0.15f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(theme.icon, null, tint = theme.accent, modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Dünya ${theme.id}: ${theme.name}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = TextDark
+                    )
+                    Text(text = theme.subtitle, fontSize = 11.sp, color = TextDark.copy(alpha = 0.6f))
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = "${stats.completed}/${stats.total}",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = theme.accent
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Star, null, tint = GoldenAmber, modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = "${stats.stars}/${stats.maxStars}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = TextDark.copy(alpha = 0.7f)
+                        )
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextDark)
-                Text(text = "Minik Dino'nun ilk macerası", fontSize = 11.sp, color = TextDark.copy(alpha = 0.6f))
+            Spacer(modifier = Modifier.height(10.dp))
+            if (lockedHint != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Lock, null, tint = Color.Gray, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(lockedHint, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.Gray)
+                }
+            } else {
+                LinearProgressIndicator(
+                    progress = { if (stats.total > 0) stats.completed.toFloat() / stats.total else 0f },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape),
+                    color = theme.accent,
+                    trackColor = theme.accent.copy(alpha = 0.15f)
+                )
             }
         }
     }
 }
 
+/** İki bölüm arasındaki yol: geçilen kısım dolu ve renkli, kilitli kısım kesik çizgili. */
 @Composable
-fun StonePath(levelId: Int, isPassed: Boolean, isCurrentPath: Boolean) {
-    val stones = remember(levelId) {
-        val random = java.util.Random(levelId.toLong() * 37)
-        val stoneList = mutableListOf<StoneData>()
-        val count = 8 + random.nextInt(4)
-
-        for (i in 0 until count) {
-            stoneList.add(
-                StoneData(
-                    progress = i.toFloat() / count + (random.nextFloat() * 0.04f),
-                    lateralOffset = (random.nextFloat() - 0.5f) * 48f,
-                    width = 12f + random.nextFloat() * 8f,
-                    height = 9f + random.nextFloat() * 6f,
-                    rotation = random.nextFloat() * 360f,
-                    shapeVariant = random.nextInt(6),
-                    color = when(random.nextInt(4)) {
-                        0 -> PathStoneColor1
-                        1 -> PathStoneColor2
-                        2 -> PathStoneColor3
-                        else -> PathStoneColor4
-                    }
-                )
-            )
-        }
-        stoneList
-    }
-
-    val curve1 = sin(levelId.toFloat() * 0.7f) * 70f
-    val curve2 = sin((levelId + 1).toFloat() * 0.7f) * 70f
+fun LevelPath(levelId: Int, isPassed: Boolean, isCurrentPath: Boolean, accent: Color) {
+    val curve1 = nodeCurve(levelId)
+    val curve2 = nodeCurve(levelId + 1)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(90.dp),
-        contentAlignment = Alignment.Center
+            .height(90.dp)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val startX = size.width / 2 + curve1.dp.toPx()
             val endX = size.width / 2 + curve2.dp.toPx()
-            val startY = -5.dp.toPx()
-            val endY = 95.dp.toPx()
-            val cx = (startX + endX) / 2
+            val startY = -8.dp.toPx()
+            val endY = size.height + 8.dp.toPx()
+            val midY = size.height / 2
 
-            stones.forEachIndexed { index, stone ->
-                val t = stone.progress
-                val bx = (1-t)*(1-t)*startX + 2*(1-t)*t*cx + t*t*endX
-                val by = startY + (endY - startY) * t
+            val path = Path().apply {
+                moveTo(startX, startY)
+                cubicTo(startX, midY, endX, midY, endX, endY)
+            }
 
-                val dx = 2*(1-t)*(cx - startX) + 2*t*(endX - cx)
-                val dy = (endY - startY)
-                val mag = kotlin.math.sqrt(dx*dx + dy*dy).coerceAtLeast(0.1f).toFloat()
-                val nx = -dy / mag
-                val ny = dx / mag
+            if (isPassed) {
+                drawPath(path, accent.copy(alpha = 0.22f), style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(path, accent.copy(alpha = 0.85f), style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
+            } else {
+                drawPath(path, Color.Gray.copy(alpha = 0.10f), style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(
+                    path,
+                    Color.Gray.copy(alpha = 0.45f),
+                    style = Stroke(
+                        width = 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 10.dp.toPx()))
+                    )
+                )
+            }
 
-                val finalX = bx + nx * stone.lateralOffset
-                val finalY = by + ny * stone.lateralOffset
-
-                drawOrganicStone(stone, finalX, finalY, isPassed)
-
-                if (isCurrentPath && index % 4 == 0) {
-                    drawFootprint(finalX - 20f, finalY + 8f)
-                }
-
-                if (index % 7 == 0) {
-                    drawMiniGrass(finalX + 25f, finalY - 12f)
+            // Mevcut bölüme giden yolda Dino'nun ayak izleri
+            if (isCurrentPath) {
+                val measure = PathMeasure()
+                measure.setPath(path, false)
+                val length = measure.length
+                for (i in 1..3) {
+                    val pos = measure.getPosition(length * i / 4f)
+                    val side = if (i % 2 == 0) 9f else -9f
+                    drawFootprint(pos.x + side, pos.y)
                 }
             }
         }
+    }
+}
+
+@Composable
+fun LevelNode(
+    level: PuzzleLevel,
+    isUnlocked: Boolean,
+    isCurrent: Boolean,
+    isCompleted: Boolean,
+    stars: Int,
+    theme: WorldTheme = WorldThemes.forWorld(level.worldId),
+    onClick: () -> Unit
+) {
+    val curveFactor = nodeCurve(level.id)
+    val chestReady = level.isChest && isUnlocked && !isCompleted
+    val nodeSize: Dp = when {
+        level.isBoss -> 80.dp
+        level.isChest -> 70.dp
+        else -> 64.dp
+    }
+    val nodeColor = when {
+        !isUnlocked -> Color.LightGray
+        level.isBoss -> BossPurple
+        level.isChest -> GoldenAmber
+        else -> theme.accent
+    }
+
+    val transition = rememberInfiniteTransition("node_${level.id}")
+    val pulse by transition.animateFloat(1f, 1.10f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), "pulse")
+    val wobble by transition.animateFloat(-7f, 7f, infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse), "wobble")
+
+    Column(
+        modifier = Modifier
+            .offset(x = curveFactor.dp)
+            .clickable(enabled = isUnlocked) { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            // Boss için parıltı
+            if (level.isBoss && isUnlocked) {
+                Box(
+                    modifier = Modifier
+                        .size(nodeSize + 26.dp)
+                        .scale(pulse)
+                        .background(
+                            Brush.radialGradient(listOf(BossPurple.copy(alpha = 0.35f), Color.Transparent)),
+                            CircleShape
+                        )
+                )
+            }
+
+            // Mevcut bölüm / açılmayı bekleyen sandık için nabız halkası
+            if ((isCurrent && !level.isChest) || chestReady) {
+                Box(
+                    modifier = Modifier
+                        .size(nodeSize + 14.dp)
+                        .scale(pulse)
+                        .border(1.5.dp, nodeColor.copy(0.35f), CircleShape)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(nodeSize)
+                    .rotate(if (chestReady) wobble else 0f)
+                    .shadow(elevation = if (isCurrent || chestReady) 8.dp else 4.dp, shape = CircleShape)
+                    .background(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = if (isUnlocked) 0.34f else 0.18f),
+                                nodeColor
+                            )
+                        ),
+                        shape = CircleShape
+                    )
+                    .border(width = 2.dp, color = Color.White.copy(0.58f), shape = CircleShape)
+                    .border(width = 0.8.dp, color = nodeColor.copy(alpha = 0.45f), shape = CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    level.isChest -> Icon(
+                        imageVector = if (isCompleted) Icons.Filled.Check else Icons.Filled.Redeem,
+                        contentDescription = "Sandık",
+                        tint = Color.White.copy(alpha = if (isUnlocked) 1f else 0.75f),
+                        modifier = Modifier.size(32.dp)
+                    )
+                    level.isBoss -> Icon(
+                        imageVector = Icons.Filled.EmojiEvents,
+                        contentDescription = "Boss",
+                        tint = Color.White.copy(alpha = if (isUnlocked) 1f else 0.75f),
+                        modifier = Modifier.size(36.dp)
+                    )
+                    isCurrent -> Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Oyna",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
+                    )
+                    else -> Text(
+                        text = "${level.levelNumber}",
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White.copy(alpha = if (isUnlocked) 1f else 0.85f)
+                    )
+                }
+            }
+
+            // Köşe rozetleri
+            if (isCompleted && !level.isChest) {
+                Icon(
+                    Icons.Filled.CheckCircle, null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .align(Alignment.BottomEnd)
+                        .offset((-4).dp, (-4).dp)
+                        .background(theme.accent, CircleShape)
+                )
+            } else if (!isUnlocked) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .align(Alignment.BottomEnd)
+                        .offset((-2).dp, (-2).dp)
+                        .background(Color.Gray, CircleShape)
+                        .border(1.5.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Lock, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (isCurrent && !level.isChest) "${level.levelNumber}. ${level.title}" else level.title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = when {
+                !isUnlocked -> Color.Gray
+                level.isBoss -> BossPurple
+                else -> TextDark
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 140.dp)
+        )
+
+        if (isUnlocked && !level.isChest) {
+            Row(horizontalArrangement = Arrangement.Center) {
+                repeat(3) { i ->
+                    Icon(
+                        imageVector = if (i < stars) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = null,
+                        tint = if (i < stars) GoldenAmber else Color.Gray.copy(alpha = 0.3f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TopPlayerBar(
+    progress: UserProgressEntity?,
+    totalStars: Int,
+    completedLevels: Int,
+    dailyGoalDone: Int? = null,
+    dailyGoalTarget: Int? = null,
+    onBuyHeartClick: () -> Unit
+) {
+    val playerLevel = progress?.level ?: 1
+    val xp = progress?.xp ?: 0
+    val xpTarget = playerLevel * 200
+
+    Surface(tonalElevation = 6.dp, shadowElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier
+                            .size(44.dp)
+                            .background(DinoMint.copy(0.1f), CircleShape)
+                            .border(2.dp, DinoMint, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        DinoCharacter(size = 34.dp, stage = DinoStage.safeValueOf(progress?.dinoStage ?: "EGG"), completedLevels = completedLevels)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            progress?.username ?: "Çaprazca Gezgini",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LinearProgressIndicator(
+                                progress = { (xp.toFloat() / xpTarget.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                modifier = Modifier.width(56.dp).height(5.dp).clip(CircleShape),
+                                color = DinoMint,
+                                trackColor = Color.LightGray.copy(0.3f)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Sv. $playerLevel · $xp/$xpTarget XP",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextDark.copy(alpha = 0.6f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row {
+                    StatBadge(Icons.Filled.Favorite, "${progress?.hearts ?: 5}", HeartRed, onBuyHeartClick)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatBadge(Icons.Filled.Egg, "${progress?.coins ?: 0}", GoldenAmber)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatBadge(Icons.Filled.Star, "$totalStars", GoldenAmber)
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StreakChip(streak = progress?.streak ?: 0)
+                if (dailyGoalDone != null && dailyGoalTarget != null && dailyGoalTarget > 0) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    DailyGoalChip(done = dailyGoalDone, target = dailyGoalTarget)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StreakChip(streak: Int) {
+    val active = streak > 0
+    Row(
+        modifier = Modifier
+            .background(if (active) StreakOrange.copy(alpha = 0.12f) else Color.LightGray.copy(alpha = 0.2f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            Icons.Filled.LocalFireDepartment,
+            contentDescription = "Seri",
+            tint = if (active) StreakOrange else Color.Gray,
+            modifier = Modifier.size(16.dp)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(
+            text = "$streak gün seri",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (active) TextDark else Color.Gray
+        )
+    }
+}
+
+@Composable
+fun DailyGoalChip(done: Int, target: Int) {
+    val clamped = done.coerceIn(0, target)
+    val finished = clamped >= target
+    Row(
+        modifier = Modifier
+            .background(DinoMint.copy(alpha = 0.12f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = { clamped.toFloat() / target },
+                modifier = Modifier.fillMaxSize(),
+                color = DinoMint,
+                strokeWidth = 3.dp,
+                trackColor = DinoMint.copy(alpha = 0.2f)
+            )
+            if (finished) {
+                Icon(Icons.Filled.Check, null, tint = DinoMint, modifier = Modifier.size(11.dp))
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = if (finished) "Günlük hedef tamam!" else "Günlük hedef $clamped/$target bölüm",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = TextDark
+        )
+    }
+}
+
+@Composable
+fun StatBadge(icon: ImageVector, value: String, color: Color, onClick: (() -> Unit)? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = if (onClick != null) Modifier.clickable { onClick() } else Modifier) {
+        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(2.dp))
+        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextDark)
     }
 }
 
@@ -583,143 +1121,6 @@ fun DinoEggDecoration(modifier: Modifier = Modifier) {
         drawPath(p, EggCream)
         drawCircle(DinoMint.copy(0.3f), radius = w*0.18f, center = Offset(w*0.35f, h*0.45f))
         drawCircle(DinoSpike.copy(0.3f), radius = w*0.12f, center = Offset(w*0.65f, h*0.65f))
-    }
-}
-
-@Composable
-fun LevelNode(
-    level: PuzzleLevel,
-    isUnlocked: Boolean,
-    isCurrent: Boolean,
-    isCompleted: Boolean,
-    stars: Int,
-    onClick: () -> Unit
-) {
-    val curveFactor = sin(level.id.toFloat() * 0.7f) * 70f
-
-    Column(
-        modifier = Modifier
-            .offset(x = curveFactor.dp)
-            .clickable(enabled = isUnlocked) { onClick() },
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            val nodeColor = if (isUnlocked) LevelNodeGreen else Color.LightGray
-
-            if (isCurrent && !level.isChest) {
-                val transition = rememberInfiniteTransition("pulse")
-                val scale by transition.animateFloat(1f, 1.10f, infiniteRepeatable(tween(1100), RepeatMode.Reverse), "scale")
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .scale(scale)
-                        .border(1.5.dp, LevelNodeGreen.copy(0.28f), CircleShape)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(64.dp)
-                    .shadow(elevation = if (isCurrent) 7.dp else 4.dp, shape = CircleShape)
-                    .background(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = if (isUnlocked) 0.34f else 0.18f),
-                                nodeColor
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-                    .border(width = 2.dp, color = Color.White.copy(0.58f), shape = CircleShape)
-                    .border(width = 0.8.dp, color = nodeColor.copy(alpha = 0.45f), shape = CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                val icon = when {
-                    !isUnlocked -> Icons.Filled.Lock
-                    level.isChest -> Icons.Filled.Egg
-                    isCurrent -> Icons.Filled.PlayArrow
-                    isCompleted -> Icons.Filled.Check
-                    level.isBoss -> Icons.Filled.EmojiEvents
-                    else -> Icons.Default.MenuBook
-                }
-
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = if (isCompleted && !isCurrent) Color.White.copy(0.8f) else if (!isUnlocked) Color.White.copy(0.7f) else Color.White,
-                    modifier = Modifier.size(
-                        when {
-                            level.isChest || level.isBoss -> 30.dp
-                            isCurrent -> 25.dp
-                            else -> 24.dp
-                        }
-                    )
-                )
-            }
-
-            if (isCompleted && !level.isChest) {
-                Icon(Icons.Filled.CheckCircle, null, tint = Color.White.copy(0.82f), modifier = Modifier.size(18.dp).align(Alignment.BottomEnd).offset((-7).dp, (-7).dp))
-            }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(level.theme, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (isUnlocked) TextDark else Color.Gray)
-
-        if (isUnlocked && !level.isChest) {
-            Row(horizontalArrangement = Arrangement.Center) {
-                repeat(3) { i ->
-                    Icon(
-                        imageVector = if (i < stars) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = null,
-                        tint = if (i < stars) GoldenAmber else Color.Gray.copy(alpha = 0.3f),
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun TopPlayerBar(progress: UserProgressEntity?, totalStars: Int, completedLevels: Int, onBuyHeartClick: () -> Unit) {
-    Surface(tonalElevation = 6.dp, shadowElevation = 3.dp, color = MaterialTheme.colorScheme.surface) {
-        Row(
-            modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).background(DinoMint.copy(0.1f), CircleShape).border(2.dp, DinoMint, CircleShape), contentAlignment = Alignment.Center) {
-                    DinoCharacter(size = 34.dp, stage = DinoStage.safeValueOf(progress?.dinoStage ?: "EGG"), completedLevels = completedLevels)
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(progress?.username ?: "Çaprazca Gezgini", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    LinearProgressIndicator(
-                        progress = { (progress?.xp?.toFloat() ?: 0f) / ((progress?.level ?: 1) * 200f) },
-                        modifier = Modifier.width(60.dp).height(5.dp).clip(CircleShape),
-                        color = DinoMint,
-                        trackColor = Color.LightGray.copy(0.3f)
-                    )
-                }
-            }
-            Row {
-                StatBadge(Icons.Filled.Favorite, "${progress?.hearts ?: 5}", HeartRed, onBuyHeartClick)
-                Spacer(modifier = Modifier.width(8.dp))
-                StatBadge(Icons.Filled.Egg, "${progress?.coins ?: 0}", GoldenAmber)
-                Spacer(modifier = Modifier.width(8.dp))
-                StatBadge(Icons.Filled.Star, "$totalStars", GoldenAmber)
-            }
-        }
-    }
-}
-
-@Composable
-fun StatBadge(icon: ImageVector, value: String, color: Color, onClick: (() -> Unit)? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = if (onClick != null) Modifier.clickable { onClick() } else Modifier) {
-        Icon(icon, null, tint = color, modifier = Modifier.size(18.dp))
-        Spacer(modifier = Modifier.width(2.dp))
-        Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = TextDark)
     }
 }
 
